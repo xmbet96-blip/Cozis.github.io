@@ -355,7 +355,7 @@
         </button>
         <button id="mob-nav-clients" onclick="switchTab('clients')" class="flex flex-col items-center space-y-1 text-slate-400 hover:text-white py-1 px-2">
           <i class="fa-solid fa-wallet text-base"></i>
-          <span class="text-[9px] font-medium">Карты[cite: 11]</span>
+          <span class="text-[9px] font-medium">Карты</span>
         </button>
         <button id="mob-nav-stats" onclick="switchTab('stats')" class="flex flex-col items-center space-y-1 text-slate-400 hover:text-white py-1 px-2">
           <i class="fa-solid fa-chart-line text-base"></i>
@@ -442,9 +442,17 @@
                 </div>
               </div>
 
+              <button onclick="startCozisQRScan()" class="w-full bg-slate-900 hover:bg-slate-800 border border-emerald-500/30 text-emerald-300 py-3 rounded-2xl font-bold text-xs flex items-center justify-center space-x-2 transition-all">
+                <i class="fa-solid fa-qrcode text-emerald-400"></i>
+                <span>Сканировать QR-код карты</span>
+              </button>
               <button onclick="requestWebNFCScan()" class="w-full bg-slate-900 hover:bg-slate-800 border border-brand-500/30 text-brand-300 py-3 rounded-2xl font-bold text-xs flex items-center justify-center space-x-2 transition-all">
                 <i class="fa-solid fa-mobile-screen-button text-brand-400"></i>
                 <span>Активировать Web NFC сканер (Android)</span>
+              </button>
+              <button onclick="startUsbNFCScan()" class="w-full bg-slate-900 hover:bg-slate-800 border border-brand-500/30 text-brand-300 py-3 rounded-2xl font-bold text-xs flex items-center justify-center space-x-2 transition-all">
+                <i class="fa-solid fa-usb text-brand-400"></i>
+                <span>Подключить USB NFC-ридер (ПК)</span>
               </button>
 
               <div class="w-full text-left">
@@ -475,6 +483,9 @@
                       <p class="text-xs text-slate-400 flex items-center space-x-2 mt-0.5">
                         <span class="font-mono text-slate-400">UID: <span id="res-card-uid" class="text-brand-300">04:A2:3F:8B</span></span>
                       </p>
+                      <button type="button" onclick="showCozisClientQR()" class="mt-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold hover:bg-emerald-500/20 transition-colors">
+                        <i class="fa-solid fa-qrcode mr-1"></i> Показать QR-код карты
+                      </button>
                     </div>
                   </div>
 
@@ -936,16 +947,14 @@
         }
 /* ============ СМЕНА ТЕМЫ ============ */
 window.setTheme = function(theme) {
+    const selectedTheme = theme === 'luxury' ? 'luxury' : 'purple';
     const body = document.body;
     body.classList.remove('theme-purple', 'theme-luxury');
-    if (theme === 'luxury') {
-      body.classList.add('theme-luxury');
-    } else {
-      body.classList.add('theme-purple');
-    }
-    localStorage.setItem('cozis_theme', theme);
-    updateThemeButtons(theme);
-    showToast('Тема: ' + (theme === 'luxury' ? 'Luxury Black' : 'Purple'), 'success');
+    body.classList.add('theme-' + selectedTheme);
+    document.documentElement.setAttribute('data-cozis-theme', selectedTheme);
+    localStorage.setItem('cozis_theme', selectedTheme);
+    updateThemeButtons(selectedTheme);
+    showToast('Тема: ' + (selectedTheme === 'luxury' ? 'Luxury Black' : 'Purple'), 'success');
 
     if (typeof updateGlobalStats === 'function') updateGlobalStats();
 };
@@ -964,16 +973,21 @@ function updateThemeButtons(active) {
   }
 }
 
-// Применяем сохранённую тему при загрузке
+// Применяем сохранённую тему при загрузке; одинаково работает до и после DOMContentLoaded.
 (function applySavedTheme() {
-  const saved = localStorage.getItem('cozis_theme') || 'purple';
-  if (saved === 'luxury') {
-    document.body.classList.add('theme-luxury');
-  }
-  // Обновляем галочки после того, как DOM загрузится
-  document.addEventListener('DOMContentLoaded', function() {
+  const saved = localStorage.getItem('cozis_theme') === 'luxury' ? 'luxury' : 'purple';
+  const apply = function() {
+    document.body.classList.remove('theme-purple', 'theme-luxury');
+    document.body.classList.add('theme-' + saved);
+    document.documentElement.setAttribute('data-cozis-theme', saved);
     updateThemeButtons(saved);
-  });
+  };
+  if (document.body) apply();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', apply, { once: true });
+  } else {
+    apply();
+  }
 })();
         
         if (document.getElementById('setting-points-per-visit')) {
@@ -1403,32 +1417,41 @@ function updateThemeButtons(active) {
         simulateCardScanByUID(randomClient.uid);
       };
 
+      // USB NFC-ридер в режиме HID Keyboard Emulation:
+      // ридер передаёт UID как нажатия клавиш в активное поле и завершает ввод клавишей Enter.
+      window.startUsbNFCScan = function() {
+        const input = document.getElementById('manual-uid-input');
+        if (!input) return;
+        input.value = '';
+        input.placeholder = 'Ожидание UID от USB-ридера...';
+        input.focus();
+        showToast('USB-ридер готов. Приложите NFC-карту. Ридер должен передавать UID и Enter.', 'info');
+      };
+
       window.requestWebNFCScan = async function() {
-        if ('NDEFReader' in window) {
-          try {
-            const ndef = new NDEFReader();
-            await ndef.scan();
-            showToast('Приложите NFC-карту к задней панели смартфона...', 'info');
-            ndef.addEventListener("reading", ({ serialNumber }) => {
-              if (serialNumber) {
-                const formattedUid = normalizeUid(serialNumber);
-                const regModal = document.getElementById('register-modal');
-                if (regModal && !regModal.classList.contains('hidden')) {
-                  document.getElementById('reg-uid').value = formattedUid;
-                  updateLiveCardPreview();
-                  showToast(`NFC чип считан: ${formattedUid}`, 'success');
-                } else {
-                  simulateCardScanByUID(formattedUid);
-                }
-              }
-            });
-          } catch (error) {
-            showToast('Ошибка Web NFC: разрешите доступ', 'warning');
-            triggerSimulatedScan();
-          }
-        } else {
-          showToast('Web NFC не поддерживается в этом браузере', 'info');
-          triggerSimulatedScan();
+        if (!('NDEFReader' in window)) {
+          showToast('Web NFC не поддерживается. На ПК используйте USB NFC-ридер.', 'info');
+          return;
+        }
+        try {
+          const ndef = new NDEFReader();
+          await ndef.scan();
+          showToast('Приложите NFC-карту к задней панели смартфона...', 'info');
+          ndef.addEventListener("reading", ({ serialNumber }) => {
+            if (!serialNumber) return;
+            const formattedUid = normalizeUid(serialNumber);
+            const regModal = document.getElementById('register-modal');
+            if (regModal && !regModal.classList.contains('hidden')) {
+              const regUid = document.getElementById('reg-uid');
+              if (regUid) regUid.value = formattedUid;
+              updateLiveCardPreview();
+              showToast(`NFC чип считан: ${formattedUid}`, 'success');
+            } else {
+              simulateCardScanByUID(formattedUid);
+            }
+          }, { once: true });
+        } catch (error) {
+          showToast('Не удалось запустить Web NFC. Проверьте разрешение браузера.', 'warning');
         }
       };
 
@@ -1932,6 +1955,35 @@ function updateThemeButtons(active) {
         }
       };
     </script>
+
+
+  <!-- QR of the currently opened loyalty card -->
+  <div id="cozis-client-qr-modal" class="hidden fixed inset-0 z-[10001] bg-black/90 backdrop-blur-md flex items-center justify-center p-4" onclick="closeCozisClientQR()">
+    <div class="w-full max-w-sm glass-panel rounded-3xl p-6 border border-emerald-500/30 text-center" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="font-display font-bold text-lg text-white">QR-код карты</h3>
+        <button onclick="closeCozisClientQR()" class="text-slate-300 hover:text-white text-2xl leading-none" aria-label="Закрыть">&times;</button>
+      </div>
+      <div id="cozis-client-qr-code" class="mx-auto w-[220px] h-[220px] p-3 bg-white rounded-2xl flex items-center justify-center"></div>
+      <p id="cozis-client-qr-uid" class="font-mono text-xs text-emerald-300 mt-4"></p>
+      <p class="text-xs text-slate-400 mt-2">Клиент может предъявить этот код вместо физической NFC-карты.</p>
+      <button onclick="closeCozisClientQR()" class="w-full mt-5 bg-slate-800 hover:bg-slate-700 text-white py-3 rounded-xl text-xs font-bold">Закрыть</button>
+    </div>
+  </div>
+
+  <!-- QR scanner: decodes UID and forwards it to the same NFC card lookup flow -->
+  <div id="cozis-qr-modal" class="hidden fixed inset-0 z-[10000] bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="w-full max-w-md glass-panel rounded-3xl p-5 border border-emerald-500/30">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="font-display font-bold text-lg text-white">Сканирование QR-кода</h3>
+        <button onclick="stopCozisQRScan()" class="text-slate-300 hover:text-white text-2xl leading-none" aria-label="Закрыть">&times;</button>
+      </div>
+      <p class="text-xs text-slate-400 mb-3">Наведите камеру на QR-код карты из CozisWallet.</p>
+      <div id="cozis-qr-reader" class="overflow-hidden rounded-2xl bg-black"></div>
+      <p class="text-[11px] text-slate-500 mt-3 text-center">После считывания карта откроется в терминале как при сканировании NFC.</p>
+      <button onclick="stopCozisQRScan()" class="w-full mt-4 bg-slate-800 hover:bg-slate-700 text-white py-3 rounded-xl text-xs font-bold">Отмена</button>
+    </div>
+  </div>
 </body>
 <body class="min-h-screen flex flex-col antialiased selection:bg-brand-500 selection:text-white pb-20 sm:pb-0">
 
@@ -2286,6 +2338,51 @@ body.theme-luxury .text-purple-400 i,
 body.theme-luxury .text-purple-300 i {
     color: #d4af37 !important;
 }
+
+
+/* Дополнительная синхронизация цветов: убирает фиолетовые Tailwind-акценты,
+   в том числе в динамически создаваемых элементах и после перерисовки статистики. */
+body.theme-luxury [class*="text-brand-"],
+body.theme-luxury [class*="text-purple-"],
+body.theme-luxury [class*="text-violet-"] {
+  color: #d4af37 !important;
+}
+body.theme-luxury [class*="bg-brand-"],
+body.theme-luxury [class*="bg-purple-"],
+body.theme-luxury [class*="bg-violet-"] {
+  background-color: rgba(55, 55, 55, 0.72) !important;
+}
+body.theme-luxury [class*="border-brand-"],
+body.theme-luxury [class*="border-purple-"],
+body.theme-luxury [class*="border-violet-"] {
+  border-color: rgba(212, 175, 55, 0.38) !important;
+}
+body.theme-luxury [class*="from-brand-"],
+body.theme-luxury [class*="via-brand-"],
+body.theme-luxury [class*="to-brand-"],
+body.theme-luxury [class*="from-purple-"],
+body.theme-luxury [class*="via-purple-"],
+body.theme-luxury [class*="to-purple-"],
+body.theme-luxury [class*="from-violet-"],
+body.theme-luxury [class*="via-violet-"],
+body.theme-luxury [class*="to-violet-"] {
+  --tw-gradient-from: #303030 var(--tw-gradient-from-position) !important;
+  --tw-gradient-to: rgb(17 17 17 / 0) var(--tw-gradient-to-position) !important;
+  --tw-gradient-stops: var(--tw-gradient-from), #171717, var(--tw-gradient-to) !important;
+}
+body.theme-luxury [class*="shadow-brand-"],
+body.theme-luxury [class*="shadow-purple-"],
+body.theme-luxury [class*="shadow-violet-"] {
+  --tw-shadow-color: rgba(212, 175, 55, 0.16) !important;
+  box-shadow: 0 0 22px rgba(212, 175, 55, 0.14) !important;
+}
+body.theme-luxury .glass-input:focus,
+body.theme-luxury input:focus,
+body.theme-luxury select:focus,
+body.theme-luxury textarea:focus {
+  border-color: rgba(212, 175, 55, 0.72) !important;
+  box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.13) !important;
+}
 </style>
 
 <script>
@@ -2316,6 +2413,174 @@ body.theme-luxury .text-purple-300 i {
       if (document.getElementById('intro-screen')) onClick();
     }
   });
+})();
+</script>
+
+<script>
+/* Cozis NFC Bridge integration: local PC/SC bridge for ACS ACR122U */
+(function () {
+  const BRIDGE_BASE = 'http://127.0.0.1:8765';
+  let bridgeActive = false;
+  let bridgeLoopStarted = false;
+
+  async function bridgeFetch(path, timeoutMs = 25000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(BRIDGE_BASE + path, {
+        method: 'GET',
+        cache: 'no-store',
+        mode: 'cors',
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function checkBridge() {
+    try {
+      const response = await bridgeFetch('/status', 3500);
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      return !!data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function startBridgeLoop() {
+    if (bridgeLoopStarted) return;
+    bridgeLoopStarted = true;
+    bridgeActive = true;
+    while (bridgeActive) {
+      try {
+        const response = await bridgeFetch('/next', 25000);
+        if (!response.ok) throw new Error('Bridge HTTP ' + response.status);
+        const event = await response.json();
+        if (event && event.type === 'card' && event.uid) {
+          const uid = String(event.uid).replace(/[^0-9a-f]/gi, '').toUpperCase();
+          if (uid && typeof window.simulateCardScanByUID === 'function') {
+            window.simulateCardScanByUID(uid);
+          }
+        }
+      } catch (error) {
+        await new Promise(resolve => setTimeout(resolve, 1800));
+      }
+    }
+    bridgeLoopStarted = false;
+  }
+
+  window.startUsbNFCScan = async function () {
+    const input = document.getElementById('manual-uid-input');
+    if (input) {
+      input.value = '';
+      input.placeholder = 'Ожидание карты от ACR122U...';
+    }
+    const status = await checkBridge();
+    if (!status) {
+      if (typeof showToast === 'function') {
+        showToast('Cozis NFC Bridge не запущен. Откройте программу на Windows и повторите.', 'warning');
+      } else {
+        alert('Cozis NFC Bridge не запущен. Откройте программу на Windows и повторите.');
+      }
+      return;
+    }
+    startBridgeLoop();
+    if (typeof showToast === 'function') {
+      showToast('ACR122U подключён. Приложите NFC-карту к ридеру.', 'success');
+    }
+  };
+
+  window.stopCozisNFCBridge = function () {
+    bridgeActive = false;
+    if (typeof showToast === 'function') showToast('Связь с NFC Bridge остановлена.', 'info');
+  };
+})();
+</script>
+
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+(function () {
+  let cozisQrReader = null;
+  let cozisQrStarting = false;
+
+  window.showCozisClientQR = function () {
+    if (!window.activeScannedClient && !activeScannedClient) {
+      showToast('Сначала откройте карту клиента.', 'warning');
+      return;
+    }
+    const client = window.activeScannedClient || activeScannedClient;
+    const box = document.getElementById('cozis-client-qr-code');
+    box.innerHTML = '';
+    if (typeof QRCode === 'undefined') {
+      showToast('Не удалось загрузить генератор QR. Проверьте подключение к интернету.', 'warning');
+      return;
+    }
+    new QRCode(box, {
+      text: String(client.uid),
+      width: 194,
+      height: 194,
+      colorDark: '#111111',
+      colorLight: '#ffffff',
+      correctLevel: QRCode.CorrectLevel.M
+    });
+    document.getElementById('cozis-client-qr-uid').textContent = client.uid;
+    document.getElementById('cozis-client-qr-modal').classList.remove('hidden');
+  };
+
+  window.closeCozisClientQR = function () {
+    document.getElementById('cozis-client-qr-modal').classList.add('hidden');
+  };
+
+  window.startCozisQRScan = async function () {
+    const modal = document.getElementById('cozis-qr-modal');
+    if (!modal) return;
+    if (typeof Html5Qrcode === 'undefined') {
+      showToast('Не удалось загрузить QR-сканер. Проверьте подключение к интернету.', 'warning');
+      return;
+    }
+    modal.classList.remove('hidden');
+    if (cozisQrStarting || cozisQrReader) return;
+    cozisQrStarting = true;
+    try {
+      cozisQrReader = new Html5Qrcode('cozis-qr-reader');
+      await cozisQrReader.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 240, height: 240 }, aspectRatio: 1.0 },
+        async function (decodedText) {
+          const raw = String(decodedText || '').trim();
+          if (!raw) return;
+          // QR создан CozisWallet из UID карты. Не менять нормализацию:
+          // это тот же путь, которым обрабатывается UID от NFC/USB-ридера.
+          await window.stopCozisQRScan();
+          window.simulateCardScanByUID(raw);
+          showToast('QR-код карты успешно считан!', 'success');
+        },
+        function () {}
+      );
+    } catch (error) {
+      cozisQrReader = null;
+      modal.classList.add('hidden');
+      showToast('Не удалось открыть камеру. Разрешите доступ к камере и используйте HTTPS.', 'warning');
+    } finally {
+      cozisQrStarting = false;
+    }
+  };
+
+  window.stopCozisQRScan = async function () {
+    const modal = document.getElementById('cozis-qr-modal');
+    if (cozisQrReader) {
+      try {
+        if (cozisQrReader.isScanning) await cozisQrReader.stop();
+        await cozisQrReader.clear();
+      } catch (e) {}
+      cozisQrReader = null;
+    }
+    if (modal) modal.classList.add('hidden');
+  };
 })();
 </script>
 </html>
