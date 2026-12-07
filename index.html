@@ -634,6 +634,9 @@
                 </div>
               </div>
               <div class="flex items-center space-x-2 w-full md:w-auto">
+                <button onclick="openSelectedCardDesignEditor()" class="px-3 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-brand-300 border border-brand-500/30 text-xs transition-all" title="Изменить фон этой карты">
+                  <i class="fa-solid fa-image"></i>
+                </button>
                 <button onclick="selectCardForPOS()" class="flex-1 md:flex-none px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold transition-all flex items-center justify-center space-x-2">
                   <i class="fa-solid fa-bolt"></i>
                   <span>Открыть в терминале</span>
@@ -1009,6 +1012,17 @@
 
       async function compressCardBackground(file) {
         if (!file || !file.type.startsWith('image/')) throw new Error('Выберите файл изображения.');
+        // GIF нельзя рисовать на canvas: canvas сохраняет только один кадр.
+        // Сохраняем исходные байты GIF как data URL, чтобы браузер проигрывал анимацию.
+        if (file.type === 'image/gif' || /\\.gif$/i.test(file.name || '')) {
+          if (file.size > 700000) throw new Error('GIF больше 700 КБ. Выберите более лёгкий GIF.');
+          return await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error('Не удалось прочитать GIF.'));
+            reader.readAsDataURL(file);
+          });
+        }
         const image = await new Promise((resolve, reject) => {
           const img = new Image();
           img.onload = () => resolve(img);
@@ -1056,7 +1070,7 @@
         if (!file) return;
         try {
           const backgroundImage = await compressCardBackground(file);
-          pendingCardTemplate = { backgroundImage, updatedAt: Date.now() };
+          pendingCardTemplate = { backgroundImage, updatedAt: Date.now(), mimeType: file.type, animated: file.type === 'image/gif' };
           applyCardTemplatePreview();
           showToast('Фото добавлено в макет. Сохраните настройки организации.', 'success');
         } catch (error) {
@@ -1191,7 +1205,7 @@ function updateThemeButtons(active) {
         // поэтому CozisWallet сможет получить тот же фон даже для старых карт.
         if (orgSettings.cardTemplate && orgSettings.cardTemplate.backgroundImage) {
           const template = orgSettings.cardTemplate;
-          clients = clients.map(client => ({ ...client, cardTemplate: template }));
+          clients = clients.map(client => client.cardTemplate?.isCustom ? client : ({ ...client, cardTemplate: template }));
           localStorage.setItem(`cozis_clients_${currentOrg.toLowerCase()}`, JSON.stringify(clients));
           if (window.db && window.fsSetDoc && window.fsDoc) {
             try {
@@ -1199,12 +1213,12 @@ function updateThemeButtons(active) {
               const orgColName = `org_${currentOrg.toLowerCase()}_clients`;
               for (const client of clients) {
                 const docId = client.uid.replace(/[:\\/]/g, '_');
-                const payload = { ...client, cardTemplate: template };
+                const payload = { ...client, cardTemplate: client.cardTemplate?.isCustom ? client.cardTemplate : template };
                 await window.fsSetDoc(window.fsDoc(window.db, 'artifacts', window.appId, 'public', 'data', orgColName, docId), payload, { merge: true });
                 await window.fsSetDoc(window.fsDoc(window.db, 'cards', docId), {
                   uid: client.uid, nametag: client.nametag, points: client.bonuses, bonuses: client.bonuses,
                   visits: client.visits, lastVisit: client.lastVisit || '', organizationId: currentOrg,
-                  cardTemplate: template, visitLog: client.visitLog || []
+                  cardTemplate: client.cardTemplate?.isCustom ? client.cardTemplate : template, visitLog: client.visitLog || []
                 }, { merge: true });
               }
             } catch (templateSyncError) {
@@ -1360,7 +1374,7 @@ function updateThemeButtons(active) {
     bonuses: clientObj.bonuses,
     lastVisit: clientObj.lastVisit || '',
     organizationId: orgName,
-    cardTemplate: orgSettings.cardTemplate || null,
+    cardTemplate: clientObj.cardTemplate || orgSettings.cardTemplate || null,
     visitLog: clientObj.visitLog || []
 };
             await window.fsSetDoc(window.fsDoc(window.db, 'cards', docId), globalCardData, { merge: true });
@@ -1807,6 +1821,90 @@ function updateThemeButtons(active) {
         } catch(e) {
             alert('Ошибка при сохранении карты в базу данных организации.');
         }
+      };
+
+
+      window.openSelectedCardDesignEditor = function() {
+        const uid = selectedCarouselUID;
+        const client = clients.find(c => c.uid === uid);
+        if (!client) { showToast('Сначала выберите карту', 'error'); return; }
+        let modal = document.getElementById('per-card-design-modal');
+        if (!modal) {
+          modal = document.createElement('div');
+          modal.id = 'per-card-design-modal';
+          modal.className = 'fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm';
+          modal.innerHTML = `
+            <div class="w-full max-w-md rounded-3xl border border-brand-500/30 bg-slate-950 p-6 shadow-2xl space-y-4">
+              <div class="flex items-center justify-between"><h3 class="text-lg font-bold text-white">Дизайн карты</h3><button type="button" id="per-card-design-close" class="text-slate-400 text-2xl">&times;</button></div>
+              <p class="text-xs text-slate-400">Изменится фон только выбранной карты. Поддерживаются изображения и анимированные GIF.</p>
+              <div id="per-card-design-preview" class="relative overflow-hidden rounded-2xl h-44 border border-amber-400/40 bg-gradient-to-br from-purple-950 to-slate-950 p-4 flex flex-col justify-between text-white">
+                <div class="flex justify-between"><b>cozis NFC</b><i class="fa-solid fa-wifi"></i></div><div class="w-9 h-7 rounded bg-amber-200"></div><div><b id="per-card-design-name"></b><div class="text-xs opacity-70" id="per-card-design-uid"></div></div>
+              </div>
+              <label class="flex items-center justify-center gap-2 w-full rounded-xl px-4 py-3 font-bold text-sm text-slate-950 cursor-pointer bg-gradient-to-r from-amber-300 to-yellow-500 hover:brightness-110 transition">
+                <i class="fa-solid fa-cloud-arrow-up"></i><span>Загрузить фон / GIF</span>
+                <input id="per-card-design-file" type="file" accept="image/*,.gif" class="hidden">
+              </label>
+              <div class="flex gap-2"><button type="button" id="per-card-design-reset" class="flex-1 rounded-xl border border-slate-700 px-3 py-2 text-sm text-slate-300">Фон организации</button><button type="button" id="per-card-design-save" class="flex-1 rounded-xl bg-brand-600 hover:bg-brand-500 px-3 py-2 text-sm font-bold text-white">Сохранить</button></div>
+              <p id="per-card-design-status" class="text-[11px] text-slate-500"></p>
+            </div>`;
+          document.body.appendChild(modal);
+          modal.querySelector('#per-card-design-close').onclick = () => modal.remove();
+        }
+        const preview = modal.querySelector('#per-card-design-preview');
+        const name = modal.querySelector('#per-card-design-name');
+        const uidLabel = modal.querySelector('#per-card-design-uid');
+        const status = modal.querySelector('#per-card-design-status');
+        const fileInput = modal.querySelector('#per-card-design-file');
+        let pending = client.cardTemplate?.isCustom ? client.cardTemplate : null;
+        const show = template => {
+          preview.querySelector('img')?.remove();
+          if (template?.backgroundImage) {
+            const img = document.createElement('img');
+            img.src = template.backgroundImage; img.alt = '';
+            img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;';
+            preview.insertBefore(img, preview.firstChild);
+            preview.style.background = '#17121f';
+          } else {
+            preview.style.background = 'linear-gradient(135deg,#3b1f48,#0b0f19)';
+          }
+          [...preview.children].filter(el => el.tagName !== 'IMG').forEach(el => {el.style.position='relative';el.style.zIndex='1';});
+        };
+        name.textContent = client.nametag || '';
+        uidLabel.textContent = client.uid || '';
+        show(pending || orgSettings.cardTemplate);
+        status.textContent = pending ? 'У карты собственный фон' : 'Используется фон организации';
+        fileInput.onchange = async () => {
+          const file = fileInput.files?.[0]; if (!file) return;
+          try {
+            if (!file.type.startsWith('image/')) throw new Error('Выберите изображение или GIF.');
+            if (file.size > 700000) throw new Error('Файл больше 700 КБ. Уменьшите GIF или изображение.');
+            const dataUrl = await new Promise((resolve,reject) => {
+              const reader = new FileReader(); reader.onload=()=>resolve(reader.result); reader.onerror=reject; reader.readAsDataURL(file);
+            });
+            pending = { backgroundImage: dataUrl, updatedAt: Date.now(), isCustom: true, mimeType: file.type, animated: file.type === 'image/gif' };
+            show(pending); status.textContent = file.type === 'image/gif' ? 'GIF загружен · анимация сохранится' : 'Изображение загружено';
+          } catch (e) { status.textContent = e.message; }
+        };
+        modal.querySelector('#per-card-design-reset').onclick = () => { pending = null; show(orgSettings.cardTemplate); status.textContent = 'Будет использоваться фон организации'; };
+        modal.querySelector('#per-card-design-save').onclick = async () => {
+          const next = pending || (orgSettings.cardTemplate ? {...orgSettings.cardTemplate, isCustom:false} : null);
+          const updated = {...client, cardTemplate: next};
+          try {
+            await saveClientToCloud(currentOrg, updated);
+            const docId = client.uid.replace(/[:\\/]/g, '_');
+            if (window.db && window.fsSetDoc && window.fsDoc) {
+              await window.fsSetDoc(window.fsDoc(window.db,'cards',docId), {
+                uid: updated.uid, nametag: updated.nametag, points: updated.bonuses,
+                bonuses: updated.bonuses, visits: updated.visits, lastVisit: updated.lastVisit || '',
+                organizationId: currentOrg, cardTemplate: next, visitLog: updated.visitLog || []
+              }, {merge:true});
+            }
+            selectedCarouselUID = client.uid;
+            renderClientsCarousel(); updateGlobalStats();
+            modal.remove(); showToast('Дизайн этой карты сохранён', 'success');
+          } catch(e) { status.textContent = 'Не удалось сохранить: ' + e.message; }
+        };
+        modal.classList.remove('hidden');
       };
 
       function renderClientsCarousel() {
@@ -2824,4 +2922,3 @@ body.theme-luxury textarea:focus {
 })();
 </script>
 </html>
-
