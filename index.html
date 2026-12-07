@@ -916,15 +916,15 @@
       // Функция нормализации UID (всегда приводит к формату с двоеточиями и верхним регистром)
       function normalizeUid(uid) {
         if (!uid) return '';
-        let clean = String(uid).trim().toUpperCase().replace(/[\s-]/g, '');
-        if (!clean.includes(':') && clean.length % 2 === 0 && clean.length >= 4) {
-          let parts = [];
-          for (let i = 0; i < clean.length; i += 2) {
-            parts.push(clean.substr(i, 2));
-          }
-          return parts.join(':');
+        // UID может прийти из QR как 04:A2:3F:8B, 04_A2_3F_8B,
+        // 04-A2-3F-8B или слитной строкой 04A23F8B.
+        let clean = String(uid).trim().toUpperCase();
+        clean = clean.replace(/[\s_-]+/g, '');
+        clean = clean.replace(/[^0-9A-F]/g, '');
+        if (clean.length >= 4 && clean.length % 2 === 0) {
+          return clean.match(/.{2}/g).join(':');
         }
-        return clean.replace(/-/g, ':');
+        return clean;
       }
 
       window.initAppAfterAuth = function() {};
@@ -1457,7 +1457,7 @@ function updateThemeButtons(active) {
 
       window.simulateCardScanByUID = function(rawUid) {
         const uid = normalizeUid(rawUid);
-        const found = clients.find(c => c.uid.toLowerCase() === uid.toLowerCase());
+        const found = clients.find(c => normalizeUid(c.uid) === uid);
         if (!found) {
           showToast('Карта не найдена. Создайте её!', 'warning');
           openRegisterModal(uid);
@@ -2584,3 +2584,4 @@ body.theme-luxury textarea:focus {
 })();
 </script>
 </html>
+
